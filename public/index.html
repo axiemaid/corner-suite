@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CORNER Suite — Align & Upload</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh}
+
+.header{padding:24px 32px;border-bottom:1px solid #21262d;display:flex;align-items:center;justify-content:space-between}
+.header h1{font-size:20px;font-weight:600;color:#58a6ff}
+.header h1 span{color:#8b949e;font-weight:400}
+.header .wallet{font-family:monospace;font-size:12px;color:#6e7681}
+
+.upload-bar{padding:16px 32px;border-bottom:1px solid #21262d;display:flex;gap:12px;align-items:center}
+.dropzone{flex:1;border:2px dashed #30363d;border-radius:8px;padding:24px;text-align:center;cursor:pointer;transition:border-color .2s}
+.dropzone:hover,.dropzone.drag{border-color:#58a6ff;background:#161b22}
+.dropzone p{color:#8b949e;font-size:14px}
+.dropzone.drag p{color:#58a6ff}
+.dropzone input{display:none}
+
+.status-bar{padding:0 32px}
+.processing{padding:16px 0;display:none;align-items:center;gap:12px;color:#58a6ff;font-size:13px}
+.processing.show{display:flex}
+.step{display:flex;align-items:center;gap:6px}
+.step.done{color:#3fb950}
+.step.active{color:#58a6ff}
+.step.pending{color:#484f58}
+.spinner{width:14px;height:14px;border:2px solid #30363d;border-top-color:#58a6ff;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.stats{display:flex;gap:16px;padding:20px 32px;flex-wrap:wrap}
+.stat{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 20px}
+.stat .num{font-size:22px;font-weight:700;color:#58a6ff}
+.stat .label{font-size:11px;color:#8b949e;margin-top:2px}
+
+.gallery{padding:0 32px 40px;display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:20px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:12px;overflow:hidden;transition:.2s}
+.card:hover{border-color:#58a6ff;transform:translateY(-2px)}
+.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#010409;cursor:pointer}
+.card .info{padding:12px 16px}
+.card .file{font-weight:600;font-size:13px;color:#c9d1d9}
+.card .txid{font-family:monospace;font-size:11px;color:#8b949e;margin-top:4px;word-break:break-all}
+.card .txid a{color:#58a6ff;text-decoration:none}
+.card .meta{font-size:11px;color:#6e7681;margin-top:6px;display:flex;gap:12px}
+
+.empty{text-align:center;color:#484f58;padding:80px 20px;font-size:15px}
+
+.toast{position:fixed;bottom:24px;right:24px;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 20px;font-size:13px;z-index:100;display:none;max-width:400px}
+.toast.show{display:block}
+.toast.error{border-color:#f85149;color:#f85149}
+.toast.success{border-color:#3fb950;color:#3fb950}
+
+.lightbox{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:200;cursor:zoom-out}
+.lightbox.show{display:flex}
+.lightbox img{max-width:90vw;max-height:90vh;object-fit:contain}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>CORNER Suite <span>— align & upload</span></h1>
+  <div class="wallet" id="wallet"></div>
+</div>
+
+<div class="upload-bar">
+  <div class="dropzone" id="dropzone">
+    <p>Drop card corner photos here (HEIC or JPG)</p>
+    <input type="file" id="fileinput" accept="image/*,.heic,.HEIC" multiple>
+  </div>
+</div>
+
+<div class="status-bar">
+  <div class="processing" id="processing">
+    <div class="spinner"></div>
+    <span id="procText">Processing...</span>
+  </div>
+</div>
+
+<div class="stats" id="stats"></div>
+
+<div class="gallery" id="gallery"></div>
+<div class="empty" id="empty">No uploads yet. Drop card corner photos above.</div>
+
+<div class="toast" id="toast"></div>
+<div class="lightbox" id="lightbox"><img id="lightboxImg"></div>
+
+<script>
+const dropzone = document.getElementById('dropzone');
+const fileinput = document.getElementById('fileinput');
+const gallery = document.getElementById('gallery');
+const empty = document.getElementById('empty');
+const stats = document.getElementById('stats');
+const processing = document.getElementById('processing');
+const procText = document.getElementById('procText');
+const toast = document.getElementById('toast');
+const lightbox = document.getElementById('lightbox');
+const lightboxImg = document.getElementById('lightboxImg');
+
+dropzone.addEventListener('click', () => fileinput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('drag'); handleFiles(e.dataTransfer.files); });
+fileinput.addEventListener('change', () => handleFiles(fileinput.files));
+
+lightbox.addEventListener('click', () => lightbox.classList.remove('show'));
+
+function showToast(msg, type) {
+  toast.textContent = msg;
+  toast.className = 'toast show ' + (type || '');
+  setTimeout(() => toast.classList.remove('show'), 5000);
+}
+
+async function handleFiles(files) {
+  for (const file of files) {
+    processing.classList.add('show');
+    procText.textContent = `Aligning & uploading ${file.name}...`;
+
+    const fd = new FormData();
+    fd.append('image', file);
+
+    try {
+      const res = await fetch('/api/process', { method: 'POST', body: fd });
+      const data = await res.json();
+
+      if (data.error) {
+        showToast(`Error: ${data.error}`, 'error');
+      } else {
+        showToast(`Uploaded: ${data.txid}`, 'success');
+      }
+    } catch (e) {
+      showToast(`Request failed: ${e.message}`, 'error');
+    }
+  }
+  processing.classList.remove('show');
+  fileinput.value = '';
+  loadLedger();
+}
+
+async function loadLedger() {
+  try {
+    const res = await fetch('/api/ledger');
+    const data = await res.json();
+
+    if (!data.length) {
+      empty.style.display = 'block';
+      stats.innerHTML = '';
+      gallery.innerHTML = '';
+      return;
+    }
+
+    empty.style.display = 'none';
+    const totalSize = data.reduce((a, e) => a + e.size, 0);
+    const totalFee = data.reduce((a, e) => a + e.fee, 0);
+
+    stats.innerHTML = `
+      <div class="stat"><div class="num">${data.length}</div><div class="label">Images Onchain</div></div>
+      <div class="stat"><div class="num">${(totalSize / 1048576).toFixed(1)}MB</div><div class="label">Total Size</div></div>
+      <div class="stat"><div class="num">${totalFee.toLocaleString()}</div><div class="label">Total Fees (sats)</div></div>
+    `;
+
+    gallery.innerHTML = data.map(e => `
+      <div class="card">
+        <img src="/api/img/${e.txid}" loading="lazy" onclick="openLightbox('/api/img/${e.txid}')" onerror="this.style.opacity=0.1">
+        <div class="info">
+          <div class="file">${e.file}</div>
+          <div class="txid"><a href="https://whatsonchain.com/tx/${e.txid}" target="_blank">${e.txid}</a></div>
+          <div class="meta"><span>${(e.size / 1024).toFixed(0)}KB</span><span>${e.fee} sats</span></div>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    showToast('Failed to load ledger', 'error');
+  }
+}
+
+function openLightbox(url) {
+  lightboxImg.src = url;
+  lightbox.classList.add('show');
+}
+
+// Init
+fetch('/api/ledger').then(r => r.json()).then(() => {
+  // Wallet display — fetch from first successful process or just show placeholder
+  document.getElementById('wallet').textContent = 'Wallet: loading...';
+});
+
+loadLedger();
+</script>
+</body>
+</html>

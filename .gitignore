@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+tmp/
+inbox/
+img-cache/
+spent-outpoints.json
+corner-ledger.json
